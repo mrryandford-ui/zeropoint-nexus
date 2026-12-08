@@ -1,0 +1,51 @@
+server:
+  host: 127.0.0.1
+  port: 8765
+  auth:
+    enabled: true
+    token_env: MCP_AUTH_TOKEN
+observability:
+  prometheus:
+    enabled: true
+    port: 9090
+tools:
+  filesystem:
+    enabled: true
+    module: zeropoint.tools.filesystem
+    class: FilesystemTool
+    config:
+      skip_unavailable_read_roots: true
+      allowed_roots:
+      - C:\Zeropoint
+      read_allowed_roots:
+      - C:\Zeropoint
+      - B:\
+      - F:\
+      - U:\
+      - Z:\
+      write_allowed_roots:
+      - C:\Zeropoint
+      list_allowed_roots:
+      - C:\Zeropoint
+      - B:\
+      - F:\
+      - U:\
+      - Z:\
+      deny_patterns:
+      - '*\.env'
+      - '*\*.key'
+      - '*\*.pem'
+      allow_symlinks: false
+      allow_write: true
+  webtools:
+    enabled: true
+    module: zeropoint.tools.webtools
+    class: WebtoolsTool
+    config:
+      timeout_seconds: 30
+      max_response_size_mb: 16
+      follow_redirects: true
+      max_redirects: 5
+      rate_limit:
+        requests_per_minute: 60
+        burst: 10

@@ -37,9 +37,10 @@ class FilesystemTool(BaseTool):
         write_raw = self.config.get("write_allowed_roots", raw_roots)
         list_raw = self.config.get("list_allowed_roots", read_raw)
 
-        self._read_roots: list[Path] = [Path(r).resolve() for r in read_raw]
+        skip_unavailable = self.config.get("skip_unavailable_read_roots", False)
+        self._read_roots: list[Path] = self._resolve_read_roots(read_raw, skip_unavailable)
         self._write_roots: list[Path] = [Path(r).resolve() for r in write_raw]
-        self._list_roots: list[Path] = [Path(r).resolve() for r in list_raw]
+        self._list_roots: list[Path] = self._resolve_read_roots(list_raw, skip_unavailable)
 
         self._deny: list[str] = self.config.get("deny_patterns", [])
         self._max_bytes: int = self.config.get("max_file_size_mb", 256) * 1024 * 1024
@@ -60,6 +61,17 @@ class FilesystemTool(BaseTool):
 
     def _detect_ollama_roots(self) -> list[str]:
         roots: list[str] = []
+    @staticmethod
+    def _resolve_read_roots(roots: list[str], skip_unavailable: bool) -> list[Path]:
+        resolved: list[Path] = []
+        for root in roots:
+            try:
+                resolved.append(Path(root).resolve())
+            except OSError:
+                if not skip_unavailable:
+                    raise
+        return resolved
+
         from_env = os.environ.get("OLLAMA_MODELS")
         if from_env:
             roots.append(from_env)
