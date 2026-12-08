@@ -59,8 +59,6 @@ class FilesystemTool(BaseTool):
         if not self._read_roots or not self._list_roots:
             raise RuntimeError("filesystem: read/list allowed roots must not be empty")
 
-    def _detect_ollama_roots(self) -> list[str]:
-        roots: list[str] = []
     @staticmethod
     def _resolve_read_roots(roots: list[str], skip_unavailable: bool) -> list[Path]:
         resolved: list[Path] = []
@@ -72,6 +70,8 @@ class FilesystemTool(BaseTool):
                     raise
         return resolved
 
+    def _detect_ollama_roots(self) -> list[str]:
+        roots: list[str] = []
         from_env = os.environ.get("OLLAMA_MODELS")
         if from_env:
             roots.append(from_env)
