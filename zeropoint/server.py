@@ -107,55 +107,88 @@ class MCPHandler:
     # ------------------------------------------------------------------
 
     async def _dispatch(self, raw: str) -> dict | None:
-        """Parse JSON-RPC, route to method handler, return response.
-
-        Security: full exception details are logged server-side only.
-        Clients receive a generic error message — never internal details.
-        """
+        """Validate and dispatch a request; never execute request handlers for notifications."""
         try:
             req = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            logger.debug("JSON parse error: %s", exc)
+        except (json.JSONDecodeError, TypeError):
             return _err(None, -32700, "Parse error")
 
+        if not isinstance(req, dict):
+            return _err(None, -32600, "Invalid Request")
+
+        id_present = "id" in req
         req_id = req.get("id")
-        method = req.get("method", "")
+
+        if id_present and (
+            isinstance(req_id, bool) or not isinstance(req_id, (str, int))
+        ):
+            return _err(None, -32600, "Invalid Request")
+
+        if req.get("jsonrpc") != "2.0":
+            return _err(req_id, -32600, "Invalid Request")
+
+        method = req.get("method")
+        if not isinstance(method, str) or not method:
+            return _err(req_id, -32600, "Invalid Request")
+
         params = req.get("params", {})
+        if not isinstance(params, dict):
+            return _err(req_id, -32600, "Invalid Request")
+
+        if not id_present:
+            return None
 
         try:
             if method == "initialize":
                 return await self._initialize(req_id, params)
-            elif method == "tools/list":
+            if method == "tools/list":
                 return await self._tools_list(req_id)
-            elif method == "tools/call":
+            if method == "tools/call":
                 return await self._tools_call(req_id, params)
-            elif method == "ping":
+            if method == "ping":
                 return _ok(req_id, {})
-            elif method == "shutdown":
+            if method == "shutdown":
                 logger.info("Received shutdown request.")
                 return _ok(req_id, {})
-            else:
-                return _err(req_id, -32601, f"Method not found: {method}")
+            return _err(req_id, -32601, f"Method not found: {method}")
         except Exception as exc:
-            # Log full trace server-side; send only a generic message to client.
-            logger.error(
-                "Unhandled error in method '%s': %s", method, exc, exc_info=True
-            )
+            logger.error("Unhandled error in method '%s': %s", method, exc, exc_info=True)
             return _err(req_id, -32603, "Internal error")
 
     async def _initialize(self, req_id: Any, params: dict) -> dict:
+        if not isinstance(params, dict):
+            return _err(req_id, -32602, "Invalid params")
+
         client_info = params.get("clientInfo", {})
+        if not isinstance(client_info, dict):
+            return _err(req_id, -32602, "Invalid params")
+
+        client_name = client_info.get("name", "unknown")
+        client_version = client_info.get("version", "")
+        if not isinstance(client_name, str) or not isinstance(client_version, str):
+            return _err(req_id, -32602, "Invalid params")
+
+        protocol_version = params.get("protocolVersion")
+        if "protocolVersion" in params:
+            if not isinstance(protocol_version, str) or not protocol_version:
+                return _err(req_id, -32602, "Invalid params")
+
         logger.info(
             "MCP initialize from client: %s %s",
-            client_info.get("name", "unknown"),
-            client_info.get("version", ""),
+            client_name,
+            client_version,
         )
+
         self._initialized = True
-        return _ok(req_id, {
-            "protocolVersion": self.PROTOCOL_VERSION,
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": self.SERVER_INFO,
-        })
+
+        return _ok(
+            req_id,
+            {
+                "protocolVersion": self.PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": self.SERVER_INFO,
+            },
+        )
 
     async def _tools_list(self, req_id: Any) -> dict:
         if not self._initialized:
@@ -165,8 +198,16 @@ class MCPHandler:
     async def _tools_call(self, req_id: Any, params: dict) -> dict:
         if not self._initialized:
             return _err(req_id, -32002, "Server not initialized")
-        tool_name = params.get("name", "")
+        if not isinstance(params, dict):
+            return _err(req_id, -32602, "Invalid params")
+
+        tool_name = params.get("name")
         tool_params = params.get("arguments", {})
+        if not isinstance(tool_name, str) or not tool_name:
+            return _err(req_id, -32602, "Invalid params")
+        if not isinstance(tool_params, dict):
+            return _err(req_id, -32602, "Invalid params")
+
         result = await self.registry.call(tool_name, tool_params)
         record_tool_call(tool_name, success=not result.get("isError", False))
         return _ok(req_id, result)

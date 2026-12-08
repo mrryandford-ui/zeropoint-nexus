@@ -201,15 +201,146 @@ def test_check_auth_no_auth(mock_registry):
 @pytest.mark.asyncio
 async def test_notification_returns_none(handler):
     """JSON-RPC messages without 'id' are notifications — no response expected."""
-    # A valid notification has no 'id' and uses a known method.
-    # Unknown method with no id returns an error (has id=None), but
-    # a pure notification with a known method like ping should return _ok(None, {})
-    # which is not None. MCP Streamable HTTP returns 202 when response is None.
-    # This tests that a shutdown notification (no id) returns something non-crashing.
     raw = json.dumps({"jsonrpc": "2.0", "method": "shutdown"})
     result = await handler._dispatch(raw)
-    # shutdown always returns _ok regardless
-    assert result is not None
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_notification_initialized_does_not_initialize(handler):
+    """notifications/initialized must return None and not set the legacy init flag."""
+    assert handler._initialized is False
+    raw = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    result = await handler._dispatch(raw)
+    assert result is None
+    assert handler._initialized is False
+
+
+@pytest.mark.asyncio
+async def test_no_id_tools_call_does_not_execute(handler, mock_registry):
+    """A no-id tools/call must return None and never invoke registry.call."""
+    handler._initialized = True
+    raw = json.dumps(
+        {"jsonrpc": "2.0", "method": "tools/call",
+         "params": {"name": "filesystem_read", "arguments": {"path": "/tmp"}}}
+    )
+    result = await handler._dispatch(raw)
+    assert result is None
+    mock_registry.call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_empty_object_invalid(handler):
+    """{} is not a valid JSON-RPC request -> -32600, id null."""
+    result = await handler._dispatch("{}")
+    assert result["id"] is None
+    assert result["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_dispatch_non_object_invalid(handler):
+    """Non-object JSON values -> -32600, id null."""
+    for raw in ["[1, 2]", '"not an object"', "5", "null", "true"]:
+        result = await handler._dispatch(raw)
+        assert result["id"] is None
+        assert result["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_dispatch_invalid_method_type_no_id(handler):
+    """method that is not a string, without id -> -32600, id null."""
+    raw = json.dumps({"jsonrpc": "2.0", "method": 1})
+    result = await handler._dispatch(raw)
+    assert result["id"] is None
+    assert result["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_dispatch_invalid_ids(handler):
+    """null, bool, float, object, array IDs -> -32600, id null."""
+    for bad_id in [None, True, False, 1.5, {}, [1]]:
+        raw = json.dumps({"jsonrpc": "2.0", "method": "ping", "id": bad_id})
+        result = await handler._dispatch(raw)
+        assert result["id"] is None
+        assert result["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_dispatch_id_zero_preserved(handler):
+    """id 0 is a valid request id and must be echoed as integer 0."""
+    raw = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "ping"})
+    result = await handler._dispatch(raw)
+    assert result["id"] == 0
+    assert type(result["id"]) is int
+
+
+@pytest.mark.asyncio
+async def test_dispatch_params_null_invalid(handler):
+    """Explicit params:null -> -32600."""
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": None})
+    result = await handler._dispatch(raw)
+    assert result["id"] == 1
+    assert result["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_tools_call_omitted_arguments_defaults_to_empty_dict(handler, mock_registry):
+    """Omitted tools/call arguments -> registry receives {}."""
+    handler._initialized = True
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": "filesystem_read"}})
+    result = await handler._dispatch(raw)
+    mock_registry.call.assert_awaited_once_with("filesystem_read", {})
+    assert "result" in result
+
+
+@pytest.mark.asyncio
+async def test_tools_call_bad_arguments_rejected(handler, mock_registry):
+    """Explicit null/non-dict arguments -> -32602; registry.call never invoked."""
+    handler._initialized = True
+    for bad_args in [None, "string", [1], 5]:
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": "filesystem_read", "arguments": bad_args}})
+        result = await handler._dispatch(raw)
+        assert result["error"]["code"] == -32602
+    mock_registry.call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_initialize_explicit_null_protocol_version_rejected(handler):
+    """protocolVersion:null -> -32602; legacy flag unchanged."""
+    assert handler._initialized is False
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                      "params": {"protocolVersion": None}})
+    result = await handler._dispatch(raw)
+    assert result["error"]["code"] == -32602
+    assert handler._initialized is False
+
+
+@pytest.mark.asyncio
+async def test_initialize_malformed_client_info_rejected(handler):
+    """Malformed clientInfo -> -32602; legacy flag unchanged."""
+    assert handler._initialized is False
+    for bad_client_info in ["string", 5, [1], None]:
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                          "params": {"clientInfo": bad_client_info}})
+        result = await handler._dispatch(raw)
+        assert result["error"]["code"] == -32602
+    # non-string name inside clientInfo
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                      "params": {"clientInfo": {"name": 123, "version": "0.1"}}})
+    result = await handler._dispatch(raw)
+    assert result["error"]["code"] == -32602
+    assert handler._initialized is False
+
+
+@pytest.mark.asyncio
+async def test_stateful_initialize_uses_legacy_protocol_version(handler):
+    """Initialize returns the legacy protocol version and sets the flag."""
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    result = await handler._dispatch(raw)
+    assert result["result"]["protocolVersion"] == MCPHandler.PROTOCOL_VERSION
+    assert handler._initialized is True
 
 
 ###############################################################################
