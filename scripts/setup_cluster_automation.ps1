@@ -11,7 +11,10 @@ $startupCmd = Join-Path $root "scripts\run_cluster_autostart.cmd"
 $healthCmdFile = Join-Path $root "scripts\run_cluster_healthcheck.cmd"
 $startupTask = "ZeroPoint-Cluster-Autostart"
 $healthTask = "ZeroPoint-Cluster-Healthcheck"
-$pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
+$pwshPath = Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"
+if (-not ($Remove -or $Verify) -and -not (Test-Path -LiteralPath $pwshPath -PathType Leaf)) {
+    throw "PowerShell 7 executable not found: $pwshPath"
+}
 $startupShortcut = Join-Path ([Environment]::GetFolderPath("Startup")) "ZeroPoint-Cluster-Autostart.lnk"
 
 if (-not (Test-Path $runner) -or -not (Test-Path $startupCmd) -or -not (Test-Path $healthCmdFile)) {
@@ -52,7 +55,7 @@ if ($Verify) {
 $startCmd = "`"$startupCmd`""
 $healthAction = New-ScheduledTaskAction `
     -Execute $pwshPath `
-    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runner`" -HealthCheckOnly"
+    -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File `"$runner`" -HealthCheckOnly"
 
 & schtasks /Create /TN $startupTask /SC ONLOGON /RL LIMITED /TR $startCmd /F | Out-Null
 if ($LASTEXITCODE -ne 0) {

@@ -56,7 +56,7 @@ function Update-HealthNotification {
     $message = if ($Healthy) {
         "ZeroPoint MCP recovered and is responding on port 8765."
     } else {
-        "ZeroPoint MCP is unavailable on port 8765 after restart attempt."
+        "ZeroPoint MCP is unavailable on loopback port 8765."
     }
     $alert = [pscustomobject]@{
         status = $status
@@ -211,17 +211,6 @@ Write-Log "Automation run started. Role=$resolvedRole HealthCheckOnly=$HealthChe
 
 if ($HealthCheckOnly) {
     $localMcpUp = Test-Port -ComputerName "127.0.0.1" -Port 8765
-    if (-not $localMcpUp) {
-        Write-Log "Local MCP is down. Starting the local stack."
-        if ($resolvedRole -eq "Head") {
-            Start-DevStart -RayHead
-        } else {
-            Start-DevStart
-        }
-        Start-Sleep -Seconds 10
-        $localMcpUp = Test-Port -ComputerName "127.0.0.1" -Port 8765
-    }
-
     Update-HealthNotification -Healthy $localMcpUp
     if ($localMcpUp) {
         Write-Log "Local MCP health check passed."
